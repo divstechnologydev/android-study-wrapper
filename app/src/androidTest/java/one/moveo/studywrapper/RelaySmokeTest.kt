@@ -37,7 +37,10 @@ import org.junit.runner.RunWith
 /// interceptor. Passes when the direct page-world fetch is refused by the
 /// CSP while the tag's events and IP lookup still arrive through the relay,
 /// the flush bridge resolves, and the bridge posts (initialized / session /
-/// target) keep working.
+/// target) keep working. It also checks a configured event value
+/// (`additionalTrackedElements[].value`) end to end: an opted-in image
+/// reports its absolute, query-stripped address and a `data:` one falls back
+/// to its alt text.
 ///
 ///   scripts/relay-smoke.sh     (= ./gradlew :app:connectedPlayDebugAndroidTest
 ///                               filtered to this class; needs a device/AVD)
@@ -67,7 +70,9 @@ class RelaySmokeTest {
         <meta http-equiv="Content-Security-Policy" content="$csp">
         <title>CSP strict</title></head>
         <body><h1>Strict CSP page</h1><button id="buy">Buy now</button>
-        <button id="plus" aria-label="add 1 Bananas"><svg width="10" height="10"></svg></button></body></html>
+        <button id="plus" aria-label="add 1 Bananas"><svg width="10" height="10"></svg></button>
+        <img id="promo" class="promo" alt="Promo alt" width="40" height="40" src="/img/promo.jpeg?h=205&w=205?h=205&w=205#x">
+        <img id="inline" class="promo" alt="Inline alt" width="40" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></body></html>
     """.trimIndent()
 
     /// Serves the strict page for the study URL and refuses everything else,
@@ -101,7 +106,8 @@ class RelaySmokeTest {
                 """
                 {"schemaVersion":1,
                  "study":{"id":"st_smoke","name":"Smoke","status":"active"},
-                 "tracking":{"token":"tok-test","apiUrl":"https://api.moveo.one/api/analytic/event/tag","origins":["example.com"]},
+                 "tracking":{"token":"tok-test","apiUrl":"https://api.moveo.one/api/analytic/event/tag","origins":["example.com"],
+                             "additionalTrackedElements":[{"selector":"img.promo","type":"promotion_image","value":{"attribute":"src","stripQuery":true}}]},
                  "flow":{"targetAction":{"type":"event_match","props":{"eA":"click","eV":"Buy now"}}}}
                 """.trimIndent(),
             ).configOrNull,
@@ -186,7 +192,7 @@ class RelaySmokeTest {
         val direct = runProbe("direct", "fetch('https://api.moveo.one/api/my-ip').then(function (r) { return 'reached ' + r.status; }, function (e) { return 'blocked: ' + e.message; })")
         assertTrue("direct page-world fetch is refused by the page CSP: $direct", direct.startsWith("blocked"))
 
-        runProbe("click", "(document.getElementById('buy').click(), document.getElementById('plus').click(), typeof window.__moveoFlush)")
+        runProbe("click", "(document.getElementById('buy').click(), document.getElementById('plus').click(), document.getElementById('promo').click(), document.getElementById('inline').click(), typeof window.__moveoFlush)")
         val flush = runProbe("flush", "window.__moveoFlush(3000).then(function (r) { return JSON.stringify(r); })")
         val flushJson = Json.parseToJsonElement(flush).jsonObject
         assertEquals("__moveoFlush resolved without timing out: $flush", "false", flushJson["timedOut"]?.jsonPrimitive?.content)
@@ -200,9 +206,20 @@ class RelaySmokeTest {
         val bodies = snapshot.filter { it.kind == "events" }.map { it.body }
         val all = bodies.joinToString()
         assertTrue("events body is an {events:[...]} document", bodies.all { it.contains("\"events\":[") })
-        assertTrue("libVersion reported as 1.0.22-ext", all.contains("1.0.22-ext"))
+        assertTrue("libVersion reported as 1.0.23-ext", all.contains("1.0.23-ext"))
         assertTrue("click on text button relayed with eV", all.contains("Buy now"))
         assertTrue("icon-only button falls back to aria-label", all.contains("add 1 Bananas"))
+        // additionalTrackedElements[].value (extension branch image-url-event-value-01)
+        assertTrue("opted-in image typed from config", all.contains("promotion_image"))
+        assertTrue(
+            "opted-in image reports its absolute address, query and fragment stripped: $all",
+            all.contains("\"eV\":\"https://shop.example.com/img/promo.jpeg\""),
+        )
+        assertTrue("no query string or alt text recorded for it", !all.contains("h=205") && !all.contains("Promo alt"))
+        assertTrue(
+            "data: address is unusable — falls back to alt text",
+            all.contains("\"eV\":\"Inline alt\"") && !all.contains("data:image"),
+        )
         assertTrue("ipAddress from the relayed lookup", all.contains("203.0.113.9"))
         val posts = synchronized(bridge) { bridge.toList() }
         assertTrue("bridge: initialized + session + target reported: $posts", listOf("initialized", "session", "target").all { it in posts })

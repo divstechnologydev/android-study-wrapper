@@ -109,6 +109,14 @@ $bootstrapSource
                     buildJsonObject {
                         put("selector", e.selector)
                         e.type?.let { put("type", it) }
+                        // The tag reads `value` off each entry
+                        // (sanitizeTrackedValueSource); absent stays absent.
+                        e.value?.let { v ->
+                            putJsonObject("value") {
+                                put("attribute", v.attribute)
+                                v.stripQuery?.let { put("stripQuery", it) }
+                            }
+                        }
                     }
                 }))
             }

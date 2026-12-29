@@ -32,7 +32,7 @@
   //     contained image's alt) for the click/hover value (getElementFullText),
   //     matching the impression path
   // Bump the base when syncing with a newer published tag; keep the suffix.
-  const LIB_VERSION = "1.0.22-ext";
+  const LIB_VERSION = "1.0.23-ext";
   const LOGGING_ENABLED = false; // Enable/disable console logging
 
   const REDACTED_VALUE = "[REDACTED]";
@@ -110,13 +110,26 @@
   // even when the heuristics in shouldTrackElement would roll them up or
   // drop them; the optional `type` overrides those elements' event type
   // (eT) so lookalike tags (e.g. three price spans) stay distinguishable
-  // in the data. Purely additive: existing tracked elements are unaffected.
+  // in the data. The optional `value` names an attribute of the matched
+  // element that is reported as its Event value (eV) instead of the computed
+  // one (docs/adr/0001-image-url-as-event-value.md); a malformed `value` is
+  // dropped and the entry keeps its selector and type. An address attribute
+  // (`src`, `href`) is reported as an absolute address, without its query
+  // string and fragment when the entry sets `stripQuery`.
+  // Purely additive: existing tracked elements are unaffected.
   // Structural sanitation happens here; selector syntax needs a live DOM,
   // so it is enforced at compile time (compileForcedTrackSelector).
   // No cap on the number of entries (same reasoning as the sg rules); the
   // per-entry limits below still apply.
   const TRACK_SELECTORS_MAX_SELECTOR_LEN = 250;
   const TRACK_SELECTORS_MAX_TYPE_LEN = 50;
+  const TRACK_SELECTORS_MAX_ATTR_LEN = 100; // as SG_RULES_MAX_ATTR_LEN
+  // A longer attribute is unusable, never truncated: a cut-off value (half
+  // an address) is worse than the computed one.
+  const TRACK_SELECTORS_MAX_VALUE_LEN = 500;
+  // Attributes whose content is an address. Only these are made absolute and
+  // can have their query stripped; anything else is reported as written.
+  const TRACK_SELECTORS_ADDRESS_ATTRS = ["src", "href"];
 
   function sanitizeAdditionalTrackedElements(raw) {
     if (!Array.isArray(raw)) return [];
@@ -134,9 +147,69 @@
         entry.type.trim().length <= TRACK_SELECTORS_MAX_TYPE_LEN
           ? entry.type.trim()
           : null;
-      out.push({ selector, type });
+      out.push({ selector, type, value: sanitizeTrackedValueSource(entry.value) });
     }
     return out;
+  }
+
+  function sanitizeTrackedValueSource(raw) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+      return null;
+    const attribute =
+      typeof raw.attribute === "string" ? raw.attribute.trim() : "";
+    if (!attribute || attribute.length > TRACK_SELECTORS_MAX_ATTR_LEN)
+      return null;
+    // Anything but a literal `true` leaves the query string in place.
+    return { attribute, stripQuery: raw.stripQuery === true };
+  }
+
+  // An address attribute as an address that opens outside the page: absolute
+  // (resolved against the document, <base> included), optionally without its
+  // query string and fragment. "" = unusable: it cannot be resolved, or it is
+  // not a web address — inline or temporary (data:, blob:) or something
+  // nobody can open later (javascript:, mailto:, file:, …).
+  function resolveTrackedAddress(raw, baseURI, stripQuery) {
+    let url;
+    try {
+      url = new URL(raw, baseURI);
+    } catch (e) {
+      return "";
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    if (stripQuery) {
+      // Everything after the first "?" is query, so a doubled query string
+      // (`?h=205&w=205?h=205&w=205`) goes in one piece.
+      url.search = "";
+      url.hash = "";
+    }
+    return url.href;
+  }
+
+  // Config-provided Event value (eV) for an element: the attribute named by
+  // the first entry (array order) that has a `value` and matches the element.
+  // Read from the element itself. Null = keep the value computed without the
+  // option.
+  function resolveTrackedElementValue(entries, el) {
+    for (const entry of entries) {
+      if (!entry.value) continue;
+      try {
+        if (!el.matches(entry.selector)) continue;
+      } catch (e) {
+        continue; // invalid selector — skip, fail-open
+      }
+      const raw = el.getAttribute(entry.value.attribute);
+      let value = raw == null ? "" : String(raw).trim();
+      if (
+        value &&
+        TRACK_SELECTORS_ADDRESS_ATTRS.includes(
+          entry.value.attribute.toLowerCase(),
+        )
+      )
+        value = resolveTrackedAddress(value, el.baseURI, entry.value.stripQuery);
+      // The limit is measured on what would be recorded, after stripping.
+      if (value && value.length <= TRACK_SELECTORS_MAX_VALUE_LEN) return value;
+    }
+    return null;
   }
   // __MOVEO_TRACK_SELECTORS_SANITIZE_END__
 
@@ -705,7 +778,7 @@
       )
         return;
       let value = this.computeImpressionDisplayValue(el);
-      value = this.applyMoveoElementValueOverride(el, value);
+      value = this.resolveEventValue(el, value);
 
       const data = {
         semanticGroup: this.getSemanticGroup(el),
@@ -1522,7 +1595,7 @@
       }
 
       let value = this.computeImpressionDisplayValue(el);
-      value = this.applyMoveoElementValueOverride(el, value);
+      value = this.resolveEventValue(el, value);
 
       const data = {
         semanticGroup: this.getSemanticGroup(el),
@@ -2150,6 +2223,34 @@
       return cleaned !== "global" ? cleaned : fallbackType;
     }
 
+    // Config-provided Event value (eV) for a force-tracked element, or null.
+    // Form controls and sensitive elements never report an attribute: null
+    // leaves them with the value (and redaction) they have without the
+    // option, so a forced <input> still never reports what it holds.
+    getForcedTrackValue(el) {
+      if (!this.forcedTrackSelector) return null;
+      if (!this.isForcedTrackTarget(el)) return null;
+      if (el.matches("input, textarea, select")) return null;
+      const value = resolveTrackedElementValue(
+        this.additionalTrackedElements,
+        el,
+      );
+      if (value === null) return null;
+      if (this.isSensitiveField(el) || this.isSensitiveContainer(el))
+        return null;
+      return value;
+    }
+
+    // Event value (eV) of an appear/disappear/click/hover event. Order:
+    // config value (study config wins, §3.2), then the site's data-moveo
+    // attribute, then the computed value. Form and media events do not come
+    // through here: they keep the site attribute / their own value.
+    resolveEventValue(el, computedValue) {
+      const forcedValue = this.getForcedTrackValue(el);
+      if (forcedValue !== null) return forcedValue;
+      return this.applyMoveoElementValueOverride(el, computedValue);
+    }
+
     applyMoveoElementValueOverride(el, computedValue) {
       if (!el || el.nodeType !== 1 || !el.getAttribute) return computedValue;
       const v = el.getAttribute(DATA_MOVEO_ELEMENT_VALUE);
@@ -2395,10 +2496,7 @@
           let elementText = isSensitive
             ? REDACTED_VALUE
             : this.getElementFullText(target);
-          elementText = this.applyMoveoElementValueOverride(
-            target,
-            elementText,
-          );
+          elementText = this.resolveEventValue(target, elementText);
 
           const data = {
             semanticGroup: this.getSemanticGroup(target),
@@ -2874,10 +2972,7 @@
         let elementText = isSensitiveClick
           ? REDACTED_VALUE
           : this.getElementFullText(interactiveElement);
-        elementText = this.applyMoveoElementValueOverride(
-          interactiveElement,
-          elementText,
-        );
+        elementText = this.resolveEventValue(interactiveElement, elementText);
 
         const data = {
           semanticGroup: this.getSemanticGroup(interactiveElement),

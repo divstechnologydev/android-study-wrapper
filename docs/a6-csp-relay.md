@@ -17,7 +17,7 @@ network calls are relayed through the app.
 
 | Step | Extension | iOS | Android |
 |---|---|---|---|
-| Tag seam | `options.transport` (`sendRequest`), kinds `events` \| `ip` | same vendored tag | same vendored tag (`app/src/main/assets/moveo-one.js`, `1.0.22-ext`) |
+| Tag seam | `options.transport` (`sendRequest`), kinds `events` \| `ip` | same vendored tag | same vendored tag (`app/src/main/assets/moveo-one.js`, `1.0.23-ext`) |
 | Page → native | DOM event → isolated bridge → runtime message `TAG_FETCH` | `webkit.messageHandlers.moveoFetch.postMessage` (reply handler) | `window.moveoFetch.postMessage(JSON { id, kind, body })` — a second origin-scoped `addWebMessageListener` |
 | Native → page | runtime reply | reply-handler promise | `JavaScriptReplyProxy.postMessage(JSON { id, ok, status, body })` → `message` event on `window.moveoFetch`; the bootstrap matches by `id` |
 | Builder | `src/tag-relay.js buildTagRequest` | `StudyKit/TagRelay.swift` | `studycore/TagRelay.kt buildRequest` |
@@ -89,17 +89,17 @@ macrotask later. The native side is unchanged (`evaluateJavascript` +
 
 No cap on the number of `semanticGroupRules` / `additionalTrackedElements`
 (the tag dropped `SG_RULES_MAX_RULES` / `TRACK_SELECTORS_MAX_RULES`; per-entry
-limits stay). `docs/examples/tesco-sg-rules.json` (21 tracked entries) is the
+limits stay). `docs/examples/tesco-sg-rules.json` (38 tracked entries) is the
 regression fixture.
 
 ## 7. Tests
 
 | Suite | What it pins |
 |---|---|
-| `studycore/TagRelayTests` | builder cases (the extension's §11 table: kinds, sender origin, token/url never from the message, body shape and size), `perform` against MockWebServer (token header, bare `application/json`, `ip` GET, non-2xx, response cap, disconnect, timeout), reply envelope, seam pins (tag has no page-world ingestion fetch; `1.0.22-ext` behaviours; bootstrap `RELAYED_KINDS` == `TagRelay.kinds`; `moveoFetch` on both sides; id echoed) |
-| `studycore/ConfigValidatorTests` | 40 rules / 40 entries accepted; Tesco example validates |
+| `studycore/TagRelayTests` | builder cases (the extension's §11 table: kinds, sender origin, token/url never from the message, body shape and size), `perform` against MockWebServer (token header, bare `application/json`, `ip` GET, non-2xx, response cap, disconnect, timeout), reply envelope, seam pins (tag has no page-world ingestion fetch; `1.0.23-ext` behaviours; bootstrap `RELAYED_KINDS` == `TagRelay.kinds`; `moveoFetch` on both sides; id echoed) |
+| `studycore/ConfigValidatorTests` | 40 rules / 40 entries accepted; Tesco example validates; `additionalTrackedElements[].value` verdicts and pass-through |
 | `app/AppViewModelRelayTests` | study-derived token, DEBUG redirect for both kinds, spy seam (events only, lowercased host), off-origin / no-study / demo refusals, release never redirects |
-| `app/androidTest/RelaySmokeTest` | real WebView under `connect-src 'none'`: direct fetch blocked, `ip` + `events` relayed from `shop.example.com`, `__moveoFlush` resolves, `1.0.22-ext`, click eV, aria-label fallback, relayed IP in event meta, bridge `initialized`/`session`/`target` |
+| `app/androidTest/RelaySmokeTest` | real WebView under `connect-src 'none'`: direct fetch blocked, `ip` + `events` relayed from `shop.example.com`, `__moveoFlush` resolves, `1.0.23-ext`, click eV, aria-label fallback, configured event value (image address, query stripped; `data:` falls back to alt), relayed IP in event meta, bridge `initialized`/`session`/`target` |
 
 ## 8. QA on a device
 

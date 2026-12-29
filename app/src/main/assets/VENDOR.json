@@ -1,10 +1,10 @@
 {
   "source": "chrome-extension/moveo_one_chrome_extension",
-  "sourceCommit": "e5cb8574df0add9a76be0588c97796b92e5c8b21",
+  "sourceCommit": "fadb4dedff98278cd37e6ec6c66f0978957b185b",
   "sourceDirty": false,
-  "vendoredAt": "2026-10-29T12:37:45Z",
+  "vendoredAt": "2026-12-29T14:37:37Z",
   "files": {
-    "moveo-one.js": { "sha256": "d735ea6e178717a3f39e1c9d9a5528b3f7b6673f95b04e1e311fe26a7ec96018" },
-    "fixtures": { "count": 31 }
+    "moveo-one.js": { "sha256": "39bcc2b3f478e5338a133445ec0e11e1f5d242d84e63c8e503d12acb04eab119" },
+    "fixtures": { "count": 34 }
   }
 }

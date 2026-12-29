@@ -283,11 +283,13 @@ class TagRelayTests {
     @Test
     fun vendoredTagCarriesTheExtensionBuildBehaviours() {
         val tag = repoFile("app/src/main/assets/moveo-one.js")
-        assertTrue("extension build, not the CDN tag", tag.contains("const LIB_VERSION = \"1.0.22-ext\";"))
+        assertTrue("extension build, not the CDN tag", tag.contains("const LIB_VERSION = \"1.0.23-ext\";"))
         assertTrue("click listener is capture-phase", tag.contains("document.addEventListener(\"click\", handleClick, true);"))
         assertTrue("icon-only controls fall back to aria-label", matches("""if \(text\) return text;.{0,600}getAttribute\("aria-label"\)""", tag))
         assertFalse("no cap on sg rule count", tag.contains("SG_RULES_MAX_RULES"))
         assertFalse("no cap on tracked element count", tag.contains("TRACK_SELECTORS_MAX_RULES"))
+        assertTrue("configured Event value (additionalTrackedElements[].value)", tag.contains("function sanitizeTrackedValueSource(raw)"))
+        assertTrue("stripQuery is honoured only as a literal true", tag.contains("raw.stripQuery === true"))
     }
 
     @Test

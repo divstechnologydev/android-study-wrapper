@@ -104,7 +104,19 @@ data class StudyConfig(
     data class TrackedElement(
         val selector: String,
         val type: String? = null,
-    )
+        /// Optional (§3.2): an attribute of the matched element reported as
+        /// its event value (`eV`) instead of the computed one. Resolution
+        /// (trim, absolute `src`/`href`, 500-char limit, fallback) is the
+        /// tag's job — this only carries the setting to it unchanged.
+        val value: ValueSource? = null,
+    ) {
+        @Serializable
+        data class ValueSource(
+            val attribute: String,
+            /// null must stay absent in the injected payload (tag default: false).
+            val stripQuery: Boolean? = null,
+        )
+    }
 
     @Serializable
     data class Flow(

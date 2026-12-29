@@ -258,14 +258,29 @@ apply to relayed requests natively (`AppViewModel.effectiveIngestRedirect`,
 fallback path now), and the IP lookup follows the redirected ingestion host
 like the extension's dev build.
 
-The vendored tag is the extension build (`libVersion` `1.0.22-ext`): on top
+The vendored tag is the extension build (`libVersion` `1.0.23-ext`): on top
 of the relay seam it registers its click listener in the capture phase and
 falls back to `aria-label`/`title`/image `alt` for icon-only controls, and
 there is no longer a cap of 20 on `semanticGroupRules` /
 `additionalTrackedElements` (validator and tag both; per-entry limits stay).
 `docs/examples/tesco-sg-rules.json` is the extension's CSP-strict example
-config (21 force-tracked entries — the validator test suite uses it as the
+config (38 force-tracked entries — the validator test suite uses it as the
 cap-removal fixture).
+
+**Configured event value** (`additionalTrackedElements[].value`, extension
+branch `image-url-event-value-01`, ADR 0001 there; same port as the iOS
+wrapper's `image-url-event-value`): an entry may name an attribute of the
+matched element — `{ "attribute": "src", "stripQuery": true }` — that is
+reported as the event value (`eV`) on appear, disappear, click and hover
+instead of the computed one, so an image event carries a link to the
+creative. All resolution lives in the vendored tag (trim, absolute `src` /
+`href`, http(s) only, optional query/fragment strip, 500-char limit, fall
+back to the computed value — never truncated). The native side only has to
+not lose it: `ConfigValidator` reports a malformed `value` with the
+extension's error strings and `StudyConfig.TrackedElement.value` carries it
+into the injected payload (absent stays absent). Additive, no
+`schemaVersion` bump; app builds before this ignore the field and keep
+recording alt text. `scripts/relay-smoke.sh` checks it end to end.
 
 **`flow.prepositionPath`** (wrapper-first; now also in the extension's
 consent redirect, extension commit `a099d26` "preposition fix"): the
