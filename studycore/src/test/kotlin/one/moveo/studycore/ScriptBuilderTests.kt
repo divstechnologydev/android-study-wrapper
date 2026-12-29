@@ -49,6 +49,23 @@ class ScriptBuilderTests {
     }
 
     @Test
+    fun payloadCarriesTrackedElementValueToTheTag() {
+        // The tag reads `value` off each entry (sanitizeTrackedValueSource);
+        // a typed model that dropped it would silently record alt text.
+        val source = build(config(name = "valid-tracked-value.json"))
+        assertTrue(source, source.contains("\"value\":{\"attribute\":\"src\"}"))
+        assertTrue(source, source.contains("\"value\":{\"attribute\":\"src\",\"stripQuery\":true}"))
+        assertTrue(source, source.contains("\"value\":{\"attribute\":\"href\",\"stripQuery\":false}"))
+        assertTrue(source, source.contains("\"value\":{\"attribute\":\"data-sku\"}"))
+    }
+
+    @Test
+    fun entriesWithoutValueCarryNoValueKey() {
+        val source = build(config())
+        assertFalse("absent must stay absent — same payload as before the option", source.contains("\"value\":"))
+    }
+
+    @Test
     fun absentExcludeDetailedTrackingStaysAbsent() {
         val source = build(config(name = "valid-minimal.json"))
         assertFalse(

@@ -289,7 +289,32 @@ object ConfigValidator {
                     errors += "$at.type: must be a non-empty string (≤50 chars) when present"
                 }
             }
+            // `value` (optional): the attribute reported as the Event value.
+            // Unknown fields inside it are ignored, like everywhere else (§5).
+            // Unlike `type`, an explicit null is reported — the extension's
+            // check is `!== undefined` for both `value` and `stripQuery`.
+            entry["value"]?.let { value ->
+                val obj = asObject(value)
+                if (obj == null) {
+                    errors += "$at.value: must be an object when present"
+                } else {
+                    if (trackedValueAttribute(obj["attribute"]) == null) {
+                        errors += "$at.value.attribute: required string (1–100 chars)"
+                    }
+                    obj["stripQuery"]?.let { strip ->
+                        if (!isBool(strip)) errors += "$at.value.stripQuery: must be a boolean when present"
+                    }
+                }
+            }
         }
+    }
+
+    /// The attribute name when usable: a string of 1–100 UTF-16 units after
+    /// trimming (JS `.trim()`). Returned as written — the tag trims it.
+    private fun trackedValueAttribute(raw: JsonElement?): String? {
+        val s = asString(raw) ?: return null
+        val trimmed = s.trimJs()
+        return if (trimmed.isNotEmpty() && trimmed.length <= 100) s else null
     }
 
     // flow.prepositionPath (§4): the page on the FIRST tracked origin the
@@ -431,7 +456,16 @@ object ConfigValidator {
         return entries.mapNotNull { e ->
             val entry = asObject(e) ?: return@mapNotNull null
             val selector = asString(entry["selector"]) ?: return@mapNotNull null
-            StudyConfig.TrackedElement(selector = selector, type = asString(entry["type"]))
+            // Validation has run: a present `value` is well-formed here.
+            val value = asObject(entry["value"])?.let { obj ->
+                trackedValueAttribute(obj["attribute"])?.let { attribute ->
+                    StudyConfig.TrackedElement.ValueSource(
+                        attribute = attribute,
+                        stripQuery = obj["stripQuery"]?.takeIf { isBool(it) }?.jsonPrimitive?.content?.toBoolean(),
+                    )
+                }
+            }
+            StudyConfig.TrackedElement(selector = selector, type = asString(entry["type"]), value = value)
         }
     }
 

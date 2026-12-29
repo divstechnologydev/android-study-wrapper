@@ -397,6 +397,152 @@ class ConfigValidatorTests {
         assertFalse(isValid(minimalWithTracking(mapOf("additionalTrackedElements" to JsonPrimitive(".price")))))
     }
 
+    // additionalTrackedElements[].value — the attribute reported as the
+    // Event value (run-tests.mjs "additionalTrackedElements value: …";
+    // extension branch image-url-event-value-01, iOS ConfigValidatorTests).
+
+    private fun valueSource(attribute: JsonElement? = JsonPrimitive("src"), stripQuery: JsonElement? = null): JsonObject =
+        JsonObject(buildMap {
+            attribute?.let { put("attribute", it) }
+            stripQuery?.let { put("stripQuery", it) }
+        })
+
+    private fun valueErrors(entry: JsonObject): List<String> {
+        val json = minimalWithTracking(mapOf("additionalTrackedElements" to JsonArray(listOf(entry))))
+        return (ConfigValidator.validate(json) as? ConfigValidator.ValidationResult.Invalid)?.errors ?: emptyList()
+    }
+
+    private fun entryWithValue(value: JsonElement): JsonObject =
+        JsonObject(mapOf("selector" to JsonPrimitive("img.promo"), "value" to value))
+
+    private val valueAt = "tracking.additionalTrackedElements[0].value"
+
+    @Test
+    fun trackedValuePassesAndReachesTheModelUnchanged() {
+        val entries = JsonArray(listOf(
+            buildJsonObject {
+                put("selector", "img.promo"); put("type", "promotion_image"); put("value", valueSource())
+            },
+            buildJsonObject {
+                put("selector", "img.product"); put("value", valueSource(stripQuery = JsonPrimitive(true)))
+            },
+            buildJsonObject {
+                put("selector", "a.offer")
+                put("value", valueSource(attribute = JsonPrimitive("href"), stripQuery = JsonPrimitive(false)))
+            },
+        ))
+        val config = validConfig(minimalWithTracking(mapOf("additionalTrackedElements" to entries)))
+        assertEquals(
+            listOf(
+                StudyConfig.TrackedElement("img.promo", "promotion_image", StudyConfig.TrackedElement.ValueSource("src")),
+                StudyConfig.TrackedElement("img.product", null, StudyConfig.TrackedElement.ValueSource("src", true)),
+                StudyConfig.TrackedElement("a.offer", null, StudyConfig.TrackedElement.ValueSource("href", false)),
+            ),
+            config.tracking.additionalTrackedElements,
+        )
+    }
+
+    @Test
+    fun trackedValueFixtureKeepsEveryValue() {
+        val config = validConfig(loadFixture("valid-tracked-value.json"))
+        assertEquals(
+            listOf(
+                StudyConfig.TrackedElement.ValueSource("src"),
+                StudyConfig.TrackedElement.ValueSource("src", true),
+                StudyConfig.TrackedElement.ValueSource("href", false),
+                StudyConfig.TrackedElement.ValueSource("data-sku"),
+            ),
+            config.tracking.additionalTrackedElements.map { it.value },
+        )
+    }
+
+    @Test
+    fun trackedValueNotAnObjectReported() {
+        for (value in listOf(JsonPrimitive("src"), JsonNull, JsonArray(listOf(JsonPrimitive("src"))), JsonPrimitive(1))) {
+            assertEquals("$value", listOf("$valueAt: must be an object when present"), valueErrors(entryWithValue(value)))
+        }
+    }
+
+    @Test
+    fun trackedValueWithoutUsableAttributeReported() {
+        val bad = listOf(
+            valueSource(attribute = null),
+            valueSource(attribute = JsonPrimitive("")),
+            valueSource(attribute = JsonPrimitive("   ")),
+            valueSource(attribute = JsonPrimitive(5)),
+            valueSource(attribute = JsonNull),
+            valueSource(attribute = JsonPrimitive("a".repeat(101))),
+        )
+        for (value in bad) {
+            assertEquals("$value", listOf("$valueAt.attribute: required string (1–100 chars)"), valueErrors(entryWithValue(value)))
+        }
+    }
+
+    @Test
+    fun trackedValueStripQueryMustBeBoolean() {
+        for (strip in listOf(true, false)) {
+            assertEquals(emptyList<String>(), valueErrors(entryWithValue(valueSource(stripQuery = JsonPrimitive(strip)))))
+        }
+        for (strip in listOf(JsonPrimitive("true"), JsonPrimitive(1), JsonNull, JsonObject(emptyMap()))) {
+            assertEquals(
+                "$strip",
+                listOf("$valueAt.stripQuery: must be a boolean when present"),
+                valueErrors(entryWithValue(valueSource(stripQuery = strip))),
+            )
+        }
+    }
+
+    @Test
+    fun trackedValueUnknownFieldsIgnoredAndLengthMeasuredAfterTrim() {
+        val padded = " ${"a".repeat(100)} "
+        val entry = buildJsonObject {
+            put("selector", "img.promo")
+            put("futureField", 1)
+            putJsonObject("value") {
+                put("attribute", padded)
+                put("futureField", true)
+            }
+        }
+        assertEquals(emptyList<String>(), valueErrors(entry))
+        // Carried as written — the tag trims it.
+        val config = validConfig(minimalWithTracking(mapOf("additionalTrackedElements" to JsonArray(listOf(entry)))))
+        assertEquals(padded, config.tracking.additionalTrackedElements.single().value?.attribute)
+    }
+
+    @Test
+    fun malformedValueDoesNotHideOtherEntryErrors() {
+        val entry = buildJsonObject {
+            put("selector", "")
+            put("value", "src")
+        }
+        assertEquals(
+            listOf(
+                "tracking.additionalTrackedElements[0].selector: required string (1–250 chars)",
+                "$valueAt: must be an object when present",
+            ),
+            valueErrors(entry),
+        )
+    }
+
+    @Test
+    fun storedStudyWithoutValueStillDecodes() {
+        // An ActiveStudy persisted by a build before this option has no
+        // `value` key on its entries; it must keep decoding.
+        val old = """{"selector":".price","type":"price_retail"}"""
+        assertEquals(
+            StudyConfig.TrackedElement(selector = ".price", type = "price_retail"),
+            StudyCoreJson.decodeFromString(StudyConfig.TrackedElement.serializer(), old),
+        )
+    }
+
+    @Test
+    fun trackedValueSurvivesTheStoreRoundTrip() {
+        val config = validConfig(loadFixture("valid-tracked-value.json"))
+        val encoded = StudyCoreJson.encodeToString(StudyConfig.serializer(), config)
+        assertEquals(config, StudyCoreJson.decodeFromString(StudyConfig.serializer(), encoded))
+        assertFalse("absent stripQuery stays absent", encoded.contains("\"stripQuery\":null"))
+    }
+
     @Test
     fun unknownTopLevelFieldsIgnored() {
         val minimal = loadFixture("valid-minimal.json")
